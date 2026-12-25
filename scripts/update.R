@@ -99,6 +99,10 @@ run_update <- function(io, out_dir, force_full = FALSE) {
 
   now <- io$now()
   resolved <- io$resolve_source()
+  # The pinned copies end in January 2026. They can start a history, but never
+  # replace one: with a release out, no live source means no news today.
+  if (rel_exists && identical(resolved$kind, "wayback"))
+    resolved <- list(kind = "none", source_files = list())
   kind <- resolved$kind
   curr <- resolved$source_files
 
