@@ -1,20 +1,21 @@
 # Bioconductor Downloads
 
-Monthly download statistics for [Bioconductor](https://bioconductor.org/) packages, covering all four package categories (software, data-annotation, data-experiment, and workflows). Counts are sourced from the per-category aggregate `.tab` files that Bioconductor regenerates twice weekly under `/packages/stats/`. Data is published as a set of SQLite shard files attached to a single rolling GitHub release tag (`current`). Because the canonical stats endpoint has been in outage since approximately June 2026, the initial archive is bootstrapped from Internet Archive snapshots through about January 2026; the pipeline auto-switches to the live source the next time the endpoint returns.
+Monthly download statistics for [Bioconductor](https://bioconductor.org/) packages, covering all four package categories (software, data-annotation, data-experiment, and workflows). The history begins in January 2009. Counts are sourced from the per-category aggregate `.tab` files that Bioconductor publishes under [`/packages/stats/`](https://bioconductor.org/packages/stats/). Data is published as a set of SQLite shard files attached to a single rolling GitHub release tag (`current`).
 
 > [!IMPORTANT]
 > **What these numbers mean, and what they do not.**
 >
 > - **Monthly only.** Bioconductor publishes no daily per-package counts. This is a source constraint, not a pipeline choice. Every row in `bioc_downloads_monthly` represents one calendar month.
-> - **Two metrics, one non-additive.** Each month carries `n_downloads` (raw hit count, additive across months) and `n_distinct_ips` (unique source IPs, a bot dampener). Distinct IPs are **not additive across time**: the yearly `all` row is de-duplicated across the whole year and is strictly smaller than the sum of the monthly figures. Never sum `n_distinct_ips` across periods; use the yearly row or the `download_score`.
+> - **Two metrics, one non-additive.** Each month carries `n_downloads` (raw hit count, additive across months) and `n_distinct_ips` (unique source IPs, a bot dampener). Distinct IPs are **not additive across time**: the yearly `all` row is de-duplicated across the whole year and is smaller than the sum of the monthly figures. Never sum `n_distinct_ips` across periods; use the yearly row or the `download_score`.
 > - **Download score definition.** Bioconductor's headline metric, `download_score`, is the average number of distinct IPs per month over the trailing 12 complete months, excluding the current (partial) month. Ranks in `bioc_downloads_summary` are computed **within each category** (software, data-annotation, data-experiment, workflows), not across all packages.
-> - **Not comparable to `cran-downloads` or `r2u-downloads`.** CRAN download logs are daily, single-mirror, and split by version and OS. r2u counts are raw apt fetches of `.deb` binaries. Bioconductor stats are monthly, version-agnostic, and cover all package file types combined with no OS, architecture, or country breakdown. Different populations, different methods: do not compare magnitudes.
-> - **History reconstructed from the Internet Archive.** During the 2026 Bioconductor stats outage, the pipeline bootstrapped historical data from Internet Archive snapshots. Coverage is complete through approximately January 2026, with a gap from that point until the canonical endpoint is restored. The `source_kind` and `data_through` fields in `manifest.json` expose exactly which months are present and where they came from.
+> - **Not comparable to `cran-downloads` or `r2u-downloads`.** CRAN counts are daily and from a single mirror. r2u counts are raw apt fetches of `.deb` binaries. Bioconductor stats are monthly, version-agnostic, and cover all package file types combined with no OS, architecture, or country breakdown. Different populations, different methods: do not compare magnitudes.
+> - **The current month is partial, and only the year shard holds it.** `bioconductor-recent.db` and the summary stop at the latest complete month, `data_through.monthly` in `manifest.json`. The newest month in the current `bioconductor-YYYY.db`, and that year's row in `bioc_downloads_yearly`, are still counting.
+> - **Old months can change.** Bioconductor recomputes its files, and each run that finds a changed file replaces the whole history with what the files say now. To keep the figures you used, keep the file you used.
 > - **Canonical package names.** Package names use the canonical Bioconductor case (`DESeq2`, `limma`, `a4Base`). The helper column `package_lower` in the summary table facilitates case-insensitive joins.
 
 ## Data Access
 
-All shards live as assets on the [`current` release](https://github.com/r-observatory/bioconductor-downloads/releases/tag/current). Each run uploads only the shards that changed; the rest remain unchanged.
+All shards live as assets on the [`current` release](https://github.com/r-observatory/bioconductor-downloads/releases/tag/current). Each run uploads only the shards that changed; the rest remain unchanged. The files are plain SQLite databases, not compressed.
 
 ### Recent data (last 36 months)
 
@@ -70,7 +71,7 @@ con.close()
 
 ### Per-year archives
 
-Each calendar year has its own shard (software history begins in 2009; other categories start somewhat later):
+Each calendar year from 2009 has its own shard:
 
 ```bash
 gh release download current \
@@ -83,18 +84,24 @@ gh release download current \
 ```bash
 gh release download current \
   --repo r-observatory/bioconductor-downloads \
-  --pattern "bioconductor-*.db"
+  --pattern "bioconductor-20*.db"
 ```
 
-To query across years, ATTACH the shards or UNION them (the `package` and `category` keys are consistent across shards, so unions are safe):
+The `package` and `category` keys are consistent across shards, so the years can be stacked. SQLite attaches at most 10 databases at once by default, so read them one after another:
 
 ```r
 library(RSQLite)
-con <- dbConnect(SQLite(), ":memory:")
-for (yr in 2009:2026) {
-  shard <- sprintf("bioconductor-%04d.db", yr)
-  if (file.exists(shard)) dbExecute(con, sprintf("ATTACH '%s' AS y%d", shard, yr))
-}
+shards <- sort(Sys.glob("bioconductor-20*.db"))
+history <- do.call(rbind, lapply(shards, function(shard) {
+  con <- dbConnect(SQLite(), shard)
+  on.exit(dbDisconnect(con))
+  dbGetQuery(con, "
+    SELECT date, n_distinct_ips, n_downloads
+    FROM bioc_downloads_monthly
+    WHERE package = 'limma' AND category = 'software'
+    ORDER BY date
+  ")
+}))
 ```
 
 ### Summary only
@@ -109,7 +116,7 @@ gh release download current \
 
 ### Frozen historical archive (bioconductor-oldstats.db)
 
-`bioconductor-oldstats.db` is a one-time frozen archive of Bioconductor mirror download logs from 2014 through April 2025, as originally published. It is built once and never updated: the daily pipeline carries its manifest block forward unchanged on every run. The archive covers all four package categories and is stored in three tables described below.
+`bioconductor-oldstats.db` (about 160 MB) is a one-time frozen archive of Bioconductor mirror download logs from 2014 through April 2025, as originally published. It is built once and never updated: the daily pipeline carries its manifest block forward unchanged on every run. The archive covers all four package categories and is stored in three tables described below.
 
 ```bash
 gh release download current \
@@ -118,24 +125,25 @@ gh release download current \
 ```
 
 ```sql
--- Top packages by total_downloads within each origin bucket
-SELECT origin, package, total_downloads
+-- CRAN packages fetched most often through the Bioconductor mirror
+SELECT package, total_downloads
   FROM bioc_oldstats_summary
- ORDER BY origin, total_downloads DESC
+ WHERE origin = 'cran'
+ ORDER BY total_downloads DESC
  LIMIT 20;
 ```
 
 #### `bioc_oldstats_monthly`
 
-Monthly download counts from the oldstats mirror logs. Columns: `package` (TEXT), `category` (TEXT), `date` (TEXT, `YYYY-MM-01`), `n_distinct_ips` (INTEGER), `n_downloads` (INTEGER), `origin` (TEXT, `bioc` or `cran`).
+Monthly download counts from the oldstats mirror logs. Key `package`, `category`, `date`. Columns: `package` (TEXT), `category` (TEXT), `date` (TEXT, `YYYY-MM-01`), `n_distinct_ips` (INTEGER), `n_downloads` (INTEGER), `origin` (TEXT, `bioc` or `cran`).
 
 #### `bioc_oldstats_yearly`
 
-Yearly aggregates from the oldstats `all` rows. Columns: `package` (TEXT), `category` (TEXT), `year` (INTEGER), `n_distinct_ips_year` (INTEGER), `n_downloads_year` (INTEGER), `origin` (TEXT).
+Yearly aggregates from the oldstats `all` rows. Key `package`, `category`, `year`. Columns: `package` (TEXT), `category` (TEXT), `year` (INTEGER), `n_distinct_ips_year` (INTEGER), `n_downloads_year` (INTEGER), `origin` (TEXT).
 
 #### `bioc_oldstats_summary`
 
-One row per package and category, rolled up over all available years. Columns: `package` (TEXT), `category` (TEXT), `origin` (TEXT), `total_downloads` (INTEGER), `months_active` (INTEGER), `first_month` (TEXT), `last_month` (TEXT).
+One row per package and category, rolled up over all available years. Key `package`, `category`. Columns: `package` (TEXT), `category` (TEXT), `origin` (TEXT), `total_downloads` (INTEGER), `months_active` (INTEGER), `first_month` (TEXT), `last_month` (TEXT).
 
 #### The `origin` column
 
@@ -198,7 +206,17 @@ SELECT package, download_score, trend
 
 ### A note on CRAN vs Bioconductor comparisons
 
-The `n_downloads` figures in this dataset are **not comparable** to CRAN download counts from `r-observatory/cran-downloads`. CRAN's cranlogs are daily counts from a single mirror (the Posit mirror), split by version and OS. Bioconductor's counts are monthly, version-agnostic, and reflect all access methods combined. A package available on both CRAN and Bioconductor (such as `BiocGenerics`) will show separate figures in each dataset with no meaningful relationship in magnitude.
+The `n_downloads` figures in this dataset are **not comparable** to CRAN download counts from `r-observatory/cran-downloads`. CRAN's cranlogs are daily counts from a single mirror (the Posit mirror). Bioconductor's counts are monthly, version-agnostic, and reflect all access methods combined.
+
+## Updates
+
+The pipeline looks at Bioconductor's files daily at 06:00 UTC. A new month is complete in the data shortly after it ends. In `manifest.json`:
+
+- `data_through.monthly` is the latest complete month.
+- `last_changed` is the last run that found new files, `last_checked` the last run.
+- `source_kind` is `live` when the counts came from Bioconductor itself.
+
+The dated releases `2009` to `2026` are single year shards as they stood when they were made. Use `current`.
 
 ## Schema
 
@@ -244,7 +262,7 @@ Aggregated statistics per package and category, rebuilt each run. Present in `bi
 
 ## How it works
 
-A daily GitHub Actions job (06:00 UTC) probes the canonical Bioconductor stats endpoint and compares per-file content identity against the last run recorded in `manifest.json`. For a live source, identity is the `ETag` and `Last-Modified` HTTP response headers from a HEAD request concatenated as `ETag|Last-Modified`. For a Wayback source, identity is the pinned snapshot timestamp string `wayback:<timestamp>`. When the source is unavailable and a release already exists, the run is a cheap heartbeat that refreshes `last_checked` only. When the source is unavailable and no release exists, the pipeline bootstraps history from pinned Internet Archive snapshots. When the source returns and any file changed, the pipeline runs a full rebuild: it fetches all four category files, parses them with base R, splits monthly rows from yearly `all` rows, drops future-month zero placeholders, maps month tokens to `YYYY-MM-01` dates, assembles per-year shards, assembles the rolling 36-month `bioconductor-recent.db`, computes the summary table in SQL, and uploads only the changed shards to the `current` release (with `manifest.json` uploaded last so a crash leaves the prior state intact).
+A daily GitHub Actions job (06:00 UTC) probes the canonical Bioconductor stats endpoint and compares per-file content identity against the last run recorded in `manifest.json`. For a live source, identity is the `ETag` and `Last-Modified` HTTP response headers from a HEAD request concatenated as `ETag|Last-Modified`. For a Wayback source, identity is the pinned snapshot timestamp string `wayback:<timestamp>`. When the source is unavailable and a release already exists, the run is a cheap heartbeat that refreshes `last_checked` only. When the source is unavailable and no release exists, the pipeline bootstraps history from pinned Internet Archive snapshots, as it did for the first release during an outage of Bioconductor's stats in 2026. When the source returns and any file changed, the pipeline runs a full rebuild: it fetches all four category files, parses them with base R, splits monthly rows from yearly `all` rows, drops future-month zero placeholders, maps month tokens to `YYYY-MM-01` dates, assembles per-year shards, assembles the rolling 36-month `bioconductor-recent.db`, computes the summary table in SQL, and uploads only the changed shards to the `current` release (with `manifest.json` uploaded last so a crash leaves the prior state intact).
 
 ## Attribution
 
