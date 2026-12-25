@@ -2,7 +2,7 @@
 # scripts/bootstrap-from-wayback.R: explicit one-shot full build from the pinned
 # Internet Archive snapshots, used while the canonical endpoint is in outage.
 # Equivalent to update.R against an empty release with force_full = TRUE.
-# With a release out it changes nothing: the copies never replace a history.
+# With a release out it stops: the copies never replace a history.
 .dir <- dirname(sub("^--file=", "", grep("^--file=",
   commandArgs(FALSE), value = TRUE))[1])
 source(file.path(.dir, "config.R"))

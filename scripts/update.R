@@ -1,12 +1,12 @@
 #!/usr/bin/env Rscript
 # scripts/update.R: change-gated bioconductor-downloads producer.
 #
-# Every run resolves the source (live canonical endpoint, or the Internet Archive
-# while it is in outage), diffs per-category content identities, and either
-# heartbeats (no change) or does a full rebuild of every year shard plus the
-# rolling recent and summary shards. This script only writes into out/; the
-# workflow uploads. run_update(io, out_dir) takes an injectable io for offline
-# testing.
+# Every run resolves the source (the live canonical endpoint; the pinned Internet
+# Archive copies only for a first release), diffs per-category content identities,
+# and either heartbeats (no change, or no answer) or does a full rebuild of every
+# year shard plus the rolling recent and summary shards. This script only writes
+# into out/; the workflow uploads. run_update(io, out_dir) takes an injectable io
+# for offline testing.
 
 options(timeout = 600)
 
@@ -103,6 +103,8 @@ run_update <- function(io, out_dir, force_full = FALSE) {
   # replace one: with a release out, no live source means no news today.
   if (rel_exists && identical(resolved$kind, "wayback"))
     resolved <- list(kind = "none", source_files = list())
+  if (rel_exists && isTRUE(force_full) && identical(resolved$kind, "none"))
+    stop("a full rebuild needs Bioconductor's files, and no address answers")
   kind <- resolved$kind
   curr <- resolved$source_files
 
@@ -232,6 +234,22 @@ http_head <- function(url) {
   list(ok = TRUE, etag = hdr[["etag"]] %||% "", last_modified = hdr[["last-modified"]] %||% "")
 }
 
+# Whether the `current` release exists. gh exits 1 both when it is missing and
+# when it cannot answer (network, token, API error), and only the first prints
+# "release not found". A run that took the second for it would start over and
+# publish over the history, so any other failure is asked again and then stops
+# the run. `view` makes the call and returns list(status, output).
+gh_release_exists <- function(view, tries = 3L, wait = 3) {
+  for (i in seq_len(tries)) {
+    r <- view()
+    if (identical(r$status, 0L)) return(TRUE)
+    if (any(grepl("release not found", r$output, fixed = TRUE))) return(FALSE)
+    if (i < tries) Sys.sleep(wait * i)
+  }
+  stop("could not tell whether the current release exists: gh exited ", r$status, ": ",
+       paste(utils::tail(r$output, 2L), collapse = " "), call. = FALSE)
+}
+
 default_io <- function() {
   cts <- category_tuples()
   state <- new.env(parent = emptyenv())
@@ -284,12 +302,12 @@ default_io <- function() {
   }
 
   list(
-    release_exists = function() {
-      st <- suppressWarnings(system2("gh",
+    release_exists = function() gh_release_exists(function() {
+      out <- suppressWarnings(system2("gh",
         c("release", "view", "current", "--repo", PUBLISH_REPO),
-        stdout = FALSE, stderr = FALSE))
-      identical(as.integer(st), 0L)
-    },
+        stdout = TRUE, stderr = TRUE))
+      list(status = as.integer(attr(out, "status") %||% 0L), output = as.character(out))
+    }),
     release_download = function(pattern, dir) {
       for (i in seq_len(3L)) {
         st <- suppressWarnings(system2("gh",

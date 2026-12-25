@@ -335,8 +335,9 @@ write_release_notes <- function(path, manifest) {
   big <- function(x) if (is.null(x) || length(x) == 0 || is.na(x)) "0" else
     formatC(as.numeric(x), format = "d", big.mark = ",")
   cs <- manifest$changed_shards
-  changed <- if (length(cs) == 0) "none (no source change since last run)" else
-    paste(unlist(cs), collapse = ", ")
+  changed <- if (length(cs) > 0) paste(unlist(cs), collapse = ", ")
+    else if (identical(manifest$source_kind, "frozen")) "none (source unreachable this run)"
+    else "none (no source change since last run)"
   dthrough <- manifest$data_through$monthly %||% "n/a"
 
   lines <- c(
