@@ -1,12 +1,12 @@
 #!/usr/bin/env Rscript
 # scripts/update.R: change-gated bioconductor-downloads producer.
 #
-# Every run resolves the source (live canonical endpoint, or the Internet Archive
-# while it is in outage), diffs per-category content identities, and either
-# heartbeats (no change) or does a full rebuild of every year shard plus the
-# rolling recent and summary shards. This script only writes into out/; the
-# workflow uploads. run_update(io, out_dir) takes an injectable io for offline
-# testing.
+# Every run resolves the source (the live canonical endpoint; the pinned Internet
+# Archive copies only for a first release), diffs per-category content identities,
+# and either heartbeats (no change, or no answer) or does a full rebuild of every
+# year shard plus the rolling recent and summary shards. This script only writes
+# into out/; the workflow uploads. run_update(io, out_dir) takes an injectable io
+# for offline testing.
 
 options(timeout = 600)
 
@@ -99,6 +99,12 @@ run_update <- function(io, out_dir, force_full = FALSE) {
 
   now <- io$now()
   resolved <- io$resolve_source()
+  # The pinned copies end in January 2026. They can start a history, but never
+  # replace one: with a release out, no live source means no news today.
+  if (rel_exists && identical(resolved$kind, "wayback"))
+    resolved <- list(kind = "none", source_files = list())
+  if (rel_exists && isTRUE(force_full) && identical(resolved$kind, "none"))
+    stop("a full rebuild needs Bioconductor's files, and no address answers")
   kind <- resolved$kind
   curr <- resolved$source_files
 
@@ -228,6 +234,28 @@ http_head <- function(url) {
   list(ok = TRUE, etag = hdr[["etag"]] %||% "", last_modified = hdr[["last-modified"]] %||% "")
 }
 
+# Whether the `current` release exists. A run that took a failed request for "no
+# release" would start over and publish over the history. gh is no help there: it
+# prints "release not found" also when only its first request failed. So the HTTP
+# status decides: 200 is yes, and 404 is no unless gh knows the release as a
+# draft. Anything else is asked again and then stops the run. `gh` takes the
+# arguments and returns list(status, output).
+gh_release_exists <- function(gh, repo = PUBLISH_REPO, tries = 3L, wait = 3) {
+  for (i in seq_len(tries)) {
+    r <- gh(c("api", "-i", sprintf("repos/%s/releases/tags/current", repo)))
+    code <- regmatches(r$output, regexpr("(?<=^HTTP/\\d\\.\\d |^HTTP/\\d )\\d{3}", r$output, perl = TRUE))
+    if (identical(code, "200")) return(TRUE)
+    if (identical(code, "404")) {
+      v <- gh(c("release", "view", "current", "--repo", repo))
+      if (identical(v$status, 0L)) return(TRUE)
+      if (any(grepl("release not found", v$output, fixed = TRUE))) return(FALSE)
+    }
+    if (i < tries) Sys.sleep(wait * i)
+  }
+  stop("could not tell whether the current release exists: gh exited ", r$status, ": ",
+       paste(utils::tail(r$output, 2L), collapse = " "), call. = FALSE)
+}
+
 default_io <- function() {
   cts <- category_tuples()
   state <- new.env(parent = emptyenv())
@@ -280,12 +308,10 @@ default_io <- function() {
   }
 
   list(
-    release_exists = function() {
-      st <- suppressWarnings(system2("gh",
-        c("release", "view", "current", "--repo", PUBLISH_REPO),
-        stdout = FALSE, stderr = FALSE))
-      identical(as.integer(st), 0L)
-    },
+    release_exists = function() gh_release_exists(function(args) {
+      out <- suppressWarnings(system2("gh", args, stdout = TRUE, stderr = TRUE))
+      list(status = as.integer(attr(out, "status") %||% 0L), output = as.character(out))
+    }),
     release_download = function(pattern, dir) {
       for (i in seq_len(3L)) {
         st <- suppressWarnings(system2("gh",

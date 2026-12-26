@@ -3,9 +3,9 @@ name: Update Bioconductor Downloads
 on:
   schedule:
     # Daily at 06:00 UTC, ahead of the r-observatory/data merge (~08:00 UTC).
-    # Most runs are cheap no-ops: the source changes about twice a week, and
-    # during the stats outage the pinned Wayback source never changes, so a run
-    # only rebuilds when a source file's content identity changes.
+    # Most runs are cheap no-ops: the source changes about twice a week, and a
+    # run only rebuilds when a source file's content identity changes. While the
+    # source is in outage a run changes nothing.
     - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
