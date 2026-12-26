@@ -11,8 +11,8 @@ CANDIDATE_BASE_URLS <- c(
   "https://master.bioconductor.org/packages/stats/"
 )
 
-# Pinned Internet Archive raw snapshots per category dir, used while the canonical
-# endpoint is in outage. These are the freshest Wayback captures whose payload is
+# Pinned Internet Archive raw snapshots per category dir, from which a first release
+# can be built while the canonical endpoint is in outage. These are the freshest Wayback captures whose payload is
 # a real stats file (verified header), one per category. They differ because the
 # canonical endpoint stopped updating at different times per category: software
 # has no capture past Jan 2026 (it broke first), while data-experiment was still

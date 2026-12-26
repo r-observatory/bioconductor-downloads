@@ -47,3 +47,28 @@ test_that("run_update carries forward a prior oldstats manifest block", {
   expect_equal(man2$oldstats$frozen_through, "2025-04-01")
   expect_equal(man2$oldstats$rows, 999L)
 })
+
+test_that("the pinned copies start a history and never replace one", {
+  tmp <- withr::local_tempdir(); out <- file.path(tmp, "out")
+  live <- fake_io(tmp)
+  copies <- live$resolve_source()
+  live$resolve_source <- function() list(kind = "live", capture_month = "2026-02",
+    source_files = lapply(copies$source_files, function(s) list(hash = "etag|date", via = "live")))
+  run_update(live, out)
+  before <- jsonlite::fromJSON(file.path(out, "manifest.json"), simplifyVector = FALSE)
+
+  outage <- fake_io(tmp)
+  outage$release_exists <- function() TRUE
+  outage$release_download <- function(...) 0L
+  outage$fetch_sources <- function(...) stop("nothing may be fetched")
+  res <- run_update(outage, out)
+  expect_length(res$changed_shards, 0L)
+  expect_equal(res$manifest$source_kind, "frozen")
+  expect_false(res$manifest$live_available)
+  # The next run that reaches Bioconductor compares with what is published.
+  expect_equal(res$manifest$source_files, before$source_files)
+  expect_equal(res$manifest$shards, before$shards)
+  expect_match(readLines(file.path(out, "release_notes.md")), "source unreachable", all = FALSE)
+
+  expect_error(run_update(outage, out, force_full = TRUE), "no address answers")
+})
