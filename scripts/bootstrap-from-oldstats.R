@@ -22,10 +22,14 @@ if (!exists("category_tuples", mode = "function")) {
   source(file.path(.script_dir, "config.R"))
   source(file.path(.script_dir, "helpers.R"))
 }
+if (!exists("read_dictionary", mode = "function")) source(file.path(.script_dir, "dictionary.R"))
+
+# What each published table and column means.
+DICTIONARY_CSV <- file.path(.script_dir, "..", "dictionary.csv")
 
 iso <- function(t) format(t, "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")
 
-run_oldstats_bootstrap <- function(io, out_dir) {
+run_oldstats_bootstrap <- function(io, out_dir, dictionary = DICTIONARY_CSV) {
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
   roster <- io$bioc_roster()
   if (length(roster) == 0) {
@@ -54,8 +58,9 @@ run_oldstats_bootstrap <- function(io, out_dir) {
   yearly  <- do.call(rbind, yearly_parts);  rownames(yearly) <- NULL
   summary <- oldstats_rollup(monthly)
 
-  export_oldstats_shard(file.path(out_dir, "bioconductor-oldstats.db"),
-                        monthly, yearly, summary)
+  path <- file.path(out_dir, "bioconductor-oldstats.db")
+  export_oldstats_shard(path, monthly, yearly, summary)
+  describe_files(path, dictionary)
 
   oc <- as.list(table(factor(summary$origin, levels = c("bioc", "cran"))))
   list(

@@ -260,6 +260,10 @@ Aggregated statistics per package and category, rebuilt each run. Present in `bi
 | `rank_downloads_12mo` | INTEGER | Rank by `total_12mo` within `category` |
 | `trend` | REAL | Percent change: last-3-complete-months downloads vs prior 3 months; `NULL` when the prior window is empty |
 
+### `data_dictionary`
+
+What each table and column means. In `bioconductor-summary.db`, which also goes up again when a description changed, and in the other files from their next rebuild on. The frozen `bioconductor-oldstats.db` gets it only if it is ever built again; its tables are described in the other files.
+
 ## How it works
 
 A daily GitHub Actions job (06:00 UTC) probes the canonical Bioconductor stats endpoint and compares per-file content identity against the last run recorded in `manifest.json`. For a live source, identity is the `ETag` and `Last-Modified` HTTP response headers from a HEAD request concatenated as `ETag|Last-Modified`. For a Wayback source, identity is the pinned snapshot timestamp string `wayback:<timestamp>`. When the source is unavailable and a release already exists, the run is a cheap heartbeat that refreshes `last_checked` only. When the source is unavailable and no release exists, the pipeline bootstraps history from pinned Internet Archive snapshots, as it did for the first release during an outage of Bioconductor's stats in 2026. When the source returns and any file changed, the pipeline runs a full rebuild: it fetches all four category files, parses them with base R, splits monthly rows from yearly `all` rows, drops future-month zero placeholders, maps month tokens to `YYYY-MM-01` dates, assembles per-year shards, assembles the rolling 36-month `bioconductor-recent.db`, computes the summary table in SQL, and uploads only the changed shards to the `current` release (with `manifest.json` uploaded last so a crash leaves the prior state intact).

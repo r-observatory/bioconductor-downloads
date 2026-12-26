@@ -29,6 +29,10 @@ if (!exists("category_tuples", mode = "function")) {
   source(file.path(.script_dir, "config.R"))
   source(file.path(.script_dir, "helpers.R"))
 }
+if (!exists("read_dictionary", mode = "function")) source(file.path(.script_dir, "dictionary.R"))
+
+# What each published table and column means.
+DICTIONARY_CSV <- file.path(.script_dir, "..", "dictionary.csv")
 
 PUBLISH_REPO <- "r-observatory/bioconductor-downloads"
 SUMMARY_COLS <- c("package", "package_lower", "category", "download_score",
@@ -80,7 +84,7 @@ parse_category_local <- function(local_file, label) {
   list(monthly = sp$monthly, yearly = sp$yearly, source_rows = nrow(parsed))
 }
 
-run_update <- function(io, out_dir, force_full = FALSE) {
+run_update <- function(io, out_dir, force_full = FALSE, dictionary = DICTIONARY_CSV) {
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
   manifest_path <- file.path(out_dir, "manifest.json")
 
@@ -114,10 +118,16 @@ run_update <- function(io, out_dir, force_full = FALSE) {
     out$source_kind    <- src_kind
     out$live_available <- identical(kind, "live")
     if (length(curr) > 0) out$source_files <- curr
-    out$changed_shards <- list()
+    # A changed description goes out in the summary, the one file the merge
+    # reads. last_changed stays: it says when the counts changed.
+    core <- if (rel_exists)
+      describe_published("bioconductor-summary.db", out_dir, io$release_download, dictionary, prev)
+    for (k in names(core)) out[[k]] <- core[[k]]
+    described <- if (is.null(core)) character(0) else "bioconductor-summary.db"
+    out$changed_shards <- as.list(described)
     write_manifest(manifest_path, out)
     write_release_notes(file.path(out_dir, "release_notes.md"), out)
-    list(changed_shards = character(0), manifest = out)
+    list(changed_shards = described, manifest = out)
   }
 
   if (identical(kind, "none")) {
@@ -179,6 +189,7 @@ run_update <- function(io, out_dir, force_full = FALSE) {
   embed_summary(recent_path, summary_df)
   changed_shards <- c(changed_shards, "bioconductor-recent.db", "bioconductor-summary.db")
   shard_updates[["bioconductor-recent.db"]] <- coverage(recent_rows)
+  describe_files(file.path(out_dir, changed_shards), dictionary)
 
   out <- list(
     tag                 = sprintf("v%s", format(now, "%Y%m%d-%H%M%S", tz = "UTC")),
