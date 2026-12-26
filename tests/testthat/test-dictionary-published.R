@@ -2,8 +2,14 @@
 .dictionary_csv <- file.path(.bioc_root, "dictionary.csv")
 
 # fake_io() with a published release in the folder `store`, or none yet.
-.run <- function(out, store = NULL, dictionary, now = "2026-06-29 06:00:00", ...) {
+# Bioconductor answers, unless `live` is FALSE.
+.run <- function(out, store = NULL, dictionary, now = "2026-06-29 06:00:00", live = TRUE, ...) {
   io <- fake_io(withr::local_tempdir(), as.POSIXct(now, tz = "UTC"))
+  if (live) {
+    source <- io$resolve_source()
+    source$kind <- "live"
+    io$resolve_source <- function() source
+  }
   if (!is.null(store)) {
     io$release_exists <- function() TRUE
     io$release_download <- function(pattern, dir) {
@@ -82,19 +88,26 @@ test_that("without new source files, the summary goes up again only when a descr
   expect_equal(.manifest(out)$db_sha256, before$db_sha256)
   expect_equal(list.files(out, "\\.db$"), character(0))
 
-  out <- withr::local_tempdir()
-  res <- .run(out, store, .small_dictionary("Another text."), now = "2026-07-01 06:00:00")
-  expect_equal(res$changed_shards, "bioconductor-summary.db")
-  after <- .manifest(out)
-  summary <- file.path(out, "bioconductor-summary.db")
-  expect_equal(.dictionary_of(summary)$description, "Another text.")
-  expect_equal(after$changed_shards, list("bioconductor-summary.db"))
-  expect_equal(after$db_sha256, file_sha256(summary))
-  expect_equal(after$tables, list(bioc_downloads_summary = 4L, data_dictionary = 1L))
-  expect_equal(after$last_checked, "2026-07-01T06:00:00Z")
-  # No new source files, so the data did not change.
-  own <- c("last_checked", "changed_shards", "db_bytes", "db_sha256", "tables")
-  expect_equal(after[setdiff(names(after), own)], before[setdiff(names(before), own)])
+  # Also on a day when Bioconductor does not answer.
+  for (live in c(TRUE, FALSE)) {
+    out <- withr::local_tempdir()
+    res <- .run(out, store, .small_dictionary("Another text."), now = "2026-07-01 06:00:00", live = live)
+    expect_equal(res$changed_shards, "bioconductor-summary.db")
+    after <- .manifest(out)
+    summary <- file.path(out, "bioconductor-summary.db")
+    expect_equal(.dictionary_of(summary)$description, "Another text.")
+    expect_equal(after$changed_shards, list("bioconductor-summary.db"))
+    expect_equal(after$db_sha256, file_sha256(summary))
+    expect_equal(after$db_bytes, file.size(summary))
+    expect_equal(after$tables, list(bioc_downloads_summary = 4L, data_dictionary = 1L))
+    expect_equal(after$last_checked, "2026-07-01T06:00:00Z")
+    expect_equal(after$source_kind, if (live) "live" else "frozen")
+    expect_equal(after$live_available, live)
+    # No new source files, so the data did not change.
+    own <- c("last_checked", "changed_shards", "db_bytes", "db_sha256", "tables",
+             "source_kind", "live_available")
+    expect_equal(after[setdiff(names(after), own)], before[setdiff(names(before), own)])
+  }
 })
 
 test_that("a summary that went up without its manifest gets one on the next run", {
